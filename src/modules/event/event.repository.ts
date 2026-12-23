@@ -1,5 +1,5 @@
 import { query, withTransaction } from '../../config/db';
-import { PoolClient } from 'pg';
+// import { PoolClient } from 'pg';
 
 export const eventRepository = {
     async create(input: any, organizerId: number) {
