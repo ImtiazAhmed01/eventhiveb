@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env';
 import authRoutes from './modules/auth/auth.routes'
+import bookingRoutes from './modules/booking/booking.routes';
 
 
 const app = express()
