@@ -12,5 +12,6 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.get('/health', (_req, res) => res.status(200).json({ success: true, message: 'API is healthy', data: { status: 'ok' } }));
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/bookings', bookingRoutes);
 
 export default app;
