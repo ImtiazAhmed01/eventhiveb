@@ -1,68 +1,198 @@
+import { QueryResultRow } from 'pg';
 import { query, withTransaction } from '../../config/db';
-// import { PoolClient } from 'pg';
+import { CreateEventInput, UpdateEventInput } from './event.validation';
+
+export interface EventRow extends QueryResultRow {
+  id: number;
+  title: string;
+  description: string;
+  category: string;
+  date: Date;
+  location: string;
+  total_seats: number;
+  available_seats: number;
+  price: string;
+  organizer_id: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface EventWithOrganizer extends EventRow {
+  organizer: {
+    id: number;
+    name: string;
+    email: string;
+  };
+}
 
 export const eventRepository = {
-    async create(input: any, organizerId: number) {
-        const result = await query(
-            `INSERT INTO events (organizer_id, title, description, location, event_date, ticket_price, total_seats, available_seats)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$7) RETURNING *`,
-            [organizerId, input.title, input.description, input.location, input.event_date, input.ticket_price, input.total_seats]
-        );
-        return result.rows[0];
-    },
-    async list(filters: { search?: string; location?: string; page: number; limit: number; upcoming: boolean }) {
-        const values: unknown[] = [];
-        const conditions: string[] = [];
-        if (filters.upcoming) conditions.push('event_date >= NOW()');
-        if (filters.search) { values.push(`%${filters.search}%`); conditions.push(`(title ILIKE $${values.length} OR description ILIKE $${values.length})`); }
-        if (filters.location) { values.push(`%${filters.location}%`); conditions.push(`location ILIKE $${values.length}`); }
-        const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-        const countResult = await query(`SELECT COUNT(*)::int AS total FROM events ${where}`, values);
-        values.push(filters.limit, (filters.page - 1) * filters.limit);
-        const result = await query(
-            `SELECT e.*, u.name AS organizer_name FROM events e JOIN users u ON u.id=e.organizer_id ${where.replaceAll('event_date', 'e.event_date').replaceAll('title', 'e.title').replaceAll('description', 'e.description').replaceAll('location', 'e.location')} ORDER BY e.event_date ASC LIMIT $${values.length - 1} OFFSET $${values.length}`,
-            values
-        );
-        return { events: result.rows, pagination: { page: filters.page, limit: filters.limit, total: countResult.rows[0].total, totalPages: Math.ceil(countResult.rows[0].total / filters.limit) } };
-    },
-    async findById(id: number) {
-        const result = await query('SELECT e.*, u.name AS organizer_name FROM events e JOIN users u ON u.id=e.organizer_id WHERE e.id=$1', [id]);
-        return result.rows[0] ?? null;
-    },
-    async update(id: number, organizerId: number, input: Record<string, unknown>) {
-        return withTransaction(async (client) => {
-            const current = await client.query('SELECT * FROM events WHERE id=$1 FOR UPDATE', [id]);
-            if (!current.rows[0]) return { kind: 'missing' as const };
-            if (current.rows[0].organizer_id !== organizerId) return { kind: 'forbidden' as const };
-            const currentEvent = current.rows[0];
-            if (input.total_seats !== undefined) {
-                const sold = currentEvent.total_seats - currentEvent.available_seats;
-                if (Number(input.total_seats) < sold) return { kind: 'seats' as const };
-            }
-            const allowed = ['title', 'description', 'location', 'event_date', 'ticket_price', 'total_seats'];
-            const keys = allowed.filter((key) => input[key] !== undefined);
-            const values = keys.map((key) => input[key]);
-            if (input.total_seats !== undefined) {
-                const sold = currentEvent.total_seats - currentEvent.available_seats;
-                values.push(Number(input.total_seats) - sold);
-                keys.push('available_seats');
-            }
-            values.push(id);
-            const sets = keys.map((key, index) => `${key}=$${index + 1}`);
-            sets.push('updated_at=NOW()');
-            const updated = await client.query(`UPDATE events SET ${sets.join(', ')} WHERE id=$${values.length} RETURNING *`, values);
-            return { kind: 'ok' as const, event: updated.rows[0] };
-        });
-    },
-    async remove(id: number, organizerId: number) {
-        return withTransaction(async (client) => {
-            const event = await client.query('SELECT * FROM events WHERE id=$1 FOR UPDATE', [id]);
-            if (!event.rows[0]) return { kind: 'missing' as const };
-            if (event.rows[0].organizer_id !== organizerId) return { kind: 'forbidden' as const };
-            const active = await client.query("SELECT 1 FROM bookings WHERE event_id=$1 AND status='confirmed' LIMIT 1", [id]);
-            if (active.rowCount) return { kind: 'active' as const };
-            await client.query('DELETE FROM events WHERE id=$1', [id]);
-            return { kind: 'ok' as const };
-        });
+  async create(input: CreateEventInput, organizerId: number): Promise<EventRow> {
+    const result = await query<EventRow>(
+      `INSERT INTO events (
+         title, description, category, date, location, total_seats, available_seats, price, organizer_id
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)
+       RETURNING id, title, description, category, date, location, total_seats, available_seats, price, organizer_id, created_at, updated_at`,
+      [
+        input.title,
+        input.description,
+        input.category,
+        input.date,
+        input.location,
+        input.total_seats,
+        input.price.toFixed(2),
+        organizerId
+      ]
+    );
+
+    return result.rows[0];
+  },
+
+  async list(search?: string): Promise<EventRow[]> {
+    const params: unknown[] = [];
+    let whereClause = '';
+
+    if (search) {
+      params.push(`%${search}%`);
+      whereClause = 'WHERE title ILIKE $1 OR description ILIKE $1';
     }
+
+    const result = await query<EventRow>(
+      `SELECT id, title, description, category, date, location, total_seats, available_seats, price, organizer_id, created_at, updated_at
+       FROM events
+       ${whereClause}
+       ORDER BY created_at DESC`,
+      params
+    );
+
+    return result.rows;
+  },
+
+  async findById(id: number): Promise<EventWithOrganizer | null> {
+    const result = await query<EventWithOrganizer>(
+      `SELECT
+         e.id,
+         e.title,
+         e.description,
+         e.category,
+         e.date,
+         e.location,
+         e.total_seats,
+         e.available_seats,
+         e.price,
+         e.organizer_id,
+         json_build_object(
+           'id', u.id,
+           'name', u.name,
+           'email', u.email
+         ) AS organizer,
+         e.created_at,
+         e.updated_at
+       FROM events e
+       JOIN users u ON u.id = e.organizer_id
+       WHERE e.id = $1`,
+      [id]
+    );
+
+    return result.rows[0] ?? null;
+  },
+
+  async update(id: number, userId: number, input: UpdateEventInput) {
+    return withTransaction(async (client) => {
+      const existingResult = await client.query<EventRow>(
+        'SELECT * FROM events WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      const existingEvent = existingResult.rows[0];
+
+      if (!existingEvent) {
+        return { kind: 'missing' as const };
+      }
+
+      if (existingEvent.organizer_id !== userId) {
+        return { kind: 'forbidden' as const };
+      }
+
+      const fields: string[] = [];
+      const values: unknown[] = [];
+
+      const updatableEntries: Array<[string, unknown]> = [
+        ['title', input.title],
+        ['description', input.description],
+        ['category', input.category],
+        ['date', input.date],
+        ['location', input.location],
+        ['price', input.price !== undefined ? input.price.toFixed(2) : undefined],
+        ['total_seats', input.total_seats]
+      ];
+
+      for (const [column, value] of updatableEntries) {
+        if (value !== undefined) {
+          values.push(value);
+          fields.push(`${column} = $${values.length}`);
+        }
+      }
+
+      if (input.total_seats !== undefined) {
+        const soldResult = await client.query<{ sold: number }>(
+          `SELECT COALESCE(SUM(tickets_booked), 0)::int AS sold
+           FROM bookings
+           WHERE event_id = $1 AND status = 'confirmed'`,
+          [id]
+        );
+        const soldSeats = soldResult.rows[0].sold;
+        const newAvailableSeats = input.total_seats - soldSeats;
+
+        if (newAvailableSeats < 0) {
+          return { kind: 'seats' as const };
+        }
+
+        values.push(newAvailableSeats);
+        fields.push(`available_seats = $${values.length}`);
+      }
+
+      fields.push('updated_at = NOW()');
+      values.push(id);
+
+      const updatedResult = await client.query<EventRow>(
+        `UPDATE events
+         SET ${fields.join(', ')}
+         WHERE id = $${values.length}
+         RETURNING id, title, description, category, date, location, total_seats, available_seats, price, organizer_id, created_at, updated_at`,
+        values
+      );
+
+      return { kind: 'ok' as const, event: updatedResult.rows[0] };
+    });
+  },
+
+  async remove(id: number, userId: number) {
+    return withTransaction(async (client) => {
+      const existingResult = await client.query<EventRow>(
+        'SELECT * FROM events WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      const existingEvent = existingResult.rows[0];
+
+      if (!existingEvent) {
+        return { kind: 'missing' as const };
+      }
+
+      if (existingEvent.organizer_id !== userId) {
+        return { kind: 'forbidden' as const };
+      }
+
+      const confirmedBookings = await client.query(
+        `SELECT 1 FROM bookings WHERE event_id = $1 AND status = 'confirmed' LIMIT 1`,
+        [id]
+      );
+
+      if (confirmedBookings.rowCount && confirmedBookings.rowCount > 0) {
+        return { kind: 'active' as const };
+      }
+
+      await client.query('DELETE FROM events WHERE id = $1', [id]);
+      return { kind: 'ok' as const };
+    });
+  }
 };

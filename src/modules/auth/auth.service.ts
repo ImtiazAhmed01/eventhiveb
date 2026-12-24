@@ -1,28 +1,77 @@
-import bcrypt from 'bcryptjs';
+import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env';
-import { ApiError } from '../../utils/ApiError';
-import { authRepository } from './auth.repository';
+import { AppError } from '../../utils/AppError';
+import { authRepository, PublicUser } from './auth.repository';
+import { LoginInput, SignupInput } from './auth.validation';
+
+export interface LoginResult {
+  token: string;
+  user: {
+    id: number;
+    name: string;
+    email: string;
+    role: 'attendee' | 'organizer';
+  };
+}
 
 export const authService = {
-    async register(input: { name: string; email: string; password: string; role: 'attendee' | 'organizer' }) {
-        const email = input.email.toLowerCase();
-        if (await authRepository.findByEmail(email)) throw new ApiError(409, 'Email already exists');
-        const passwordHash = await bcrypt.hash(input.password, env.BCRYPT_ROUNDS);
-        try {
-            const user = await authRepository.create({ ...input, email, passwordHash });
-            const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] });
-            return { user, token };
-        } catch (error: any) {
-            if (error?.code === '23505') throw new ApiError(409, 'Email already exists');
-            throw error;
-        }
-    },
-    async login(input: { email: string; password: string }) {
-        const user = await authRepository.findByEmail(input.email.toLowerCase());
-        if (!user || !(await bcrypt.compare(input.password, user.password_hash))) throw new ApiError(401, 'Invalid email or password');
-        const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] });
-        const { password_hash: _passwordHash, ...safeUser } = user;
-        return { user: safeUser, token };
+  async signup(input: SignupInput): Promise<PublicUser> {
+    const email = input.email.toLowerCase();
+    const existingUser = await authRepository.findByEmail(email);
+
+    if (existingUser) {
+      throw new AppError(409, 'Email is already registered');
     }
+
+    const hashedPassword = await bcrypt.hash(input.password, env.BCRYPT_ROUNDS);
+
+    try {
+      return await authRepository.create({
+        name: input.name,
+        email,
+        password: hashedPassword,
+        role: input.role
+      });
+    } catch (error) {
+      const dbError = error as { code?: string };
+
+      if (dbError.code === '23505') {
+        throw new AppError(409, 'Email is already registered');
+      }
+
+      throw error;
+    }
+  },
+
+  async login(input: LoginInput): Promise<LoginResult> {
+    const email = input.email.toLowerCase();
+    const user = await authRepository.findByEmail(email);
+
+    if (!user) {
+      throw new AppError(401, 'Invalid email or password');
+    }
+
+    const passwordMatches = await bcrypt.compare(input.password, user.password);
+
+    if (!passwordMatches) {
+      throw new AppError(401, 'Invalid email or password');
+    }
+
+    const token = jwt.sign(
+      { id: user.id, role: user.role },
+      env.JWT_SECRET,
+      { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
+    );
+
+    return {
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role
+      }
+    };
+  }
 };

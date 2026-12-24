@@ -1,9 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
-import { ApiError } from '../utils/ApiError';
+import { AppError } from '../utils/AppError';
+import { UserRole } from './auth.middleware';
 
-export function allowRoles(...roles: Array<'attendee' | 'organizer'>) {
-    return (req: Request, _res: Response, next: NextFunction): void => {
-        if (!req.user || !roles.includes(req.user.role)) return next(new ApiError(403, 'Forbidden: insufficient permissions'));
-        next();
-    };
+export function allowRoles(...roles: UserRole[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      next(new AppError(403, 'Forbidden: insufficient permissions'));
+      return;
+    }
+
+    next();
+  };
 }

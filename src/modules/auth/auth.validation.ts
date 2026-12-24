@@ -1,13 +1,16 @@
 import { z } from 'zod';
 
-export const registerSchema = z.object({
-    name: z.string().trim().min(2).max(120),
-    email: z.string().trim().email().max(255),
-    password: z.string().min(8).max(72),
-    role: z.enum(['attendee', 'organizer']).optional().default('attendee')
-}).strict();
+export const signupSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(6).max(72),
+  role: z.enum(['attendee', 'organizer']).optional().default('attendee')
+});
 
 export const loginSchema = z.object({
-    email: z.string().trim().email(),
-    password: z.string().min(1)
-}).strict();
+  email: z.string().trim().email(),
+  password: z.string().min(1)
+});
+
+export type SignupInput = z.infer<typeof signupSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
