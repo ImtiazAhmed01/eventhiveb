@@ -4,8 +4,8 @@ A modular backend REST API for managing community events, ticket reservations wi
 
 ## Live Deployment & Video
 
-- **Live URL:** `<add your deployed URL here>`
-- **Interview Video:** `<add your video link here>`
+- **Live URL:** https://eventhive-back.vercel.app/
+- **Interview Video:** https://drive.google.com/file/d/14hS3OToLkNqAd1yxlGjrAcldZqS4jjVl/view?usp=sharing
 
 ## Tech Stack
 
